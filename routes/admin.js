@@ -19,6 +19,8 @@
 //    GET    /api/admin/pedidos/:ref
 //    POST   /api/admin/pedidos/:ref/cancelar         { motivo, agotados: [] }
 //    POST   /api/admin/pedidos/:ref/reembolsado
+//  Dashboard
+//    GET    /api/admin/dashboard                     { url } del tablero de Power BI (POWERBI_URL)
 //
 //  Imágenes: la galería del producto vive en producto_imagenes (variante_id
 //  nulo) y la portada del catálogo en productos_meta.imagen_url. Después de
@@ -382,6 +384,25 @@ router.post('/pedidos/:ref/reembolsado', async (req, res) => {
     console.log(`✅ [admin] ${req.usuario.email} marcó reembolsado ${req.params.ref}`)
     res.json({ ok: true })
   } catch (e) { fallo(res, e, 'marcar reembolsado') }
+})
+
+// ------------------------------------------------------------
+// Dashboard de Power BI
+// ------------------------------------------------------------
+// El enlace es de "Publicar en la web": cualquiera que lo tenga ve el
+// tablero. Por eso no va en el código del frontend (quedaría en el bundle
+// público) sino en POWERBI_URL, y solo se entrega a administradores.
+// Solo se aceptan enlaces de app.powerbi.com, para que un valor mal puesto
+// en Render no termine metiendo otra página dentro del panel.
+router.get('/dashboard', (req, res) => {
+  const url = (process.env.POWERBI_URL || '').trim()
+  if (!url) return res.status(404).json({ error: 'El dashboard no está configurado (falta POWERBI_URL en el servidor).' })
+  if (!url.startsWith('https://app.powerbi.com/')) {
+    console.error('[admin] POWERBI_URL no es un enlace de app.powerbi.com')
+    return res.status(500).json({ error: 'El enlace del dashboard no es válido.' })
+  }
+  res.set('Cache-Control', 'no-store')
+  res.json({ url })
 })
 
 module.exports = router
