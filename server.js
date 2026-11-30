@@ -5,12 +5,14 @@ const OpenAI = require('openai')
 
 dotenv.config()
 const app = express()
-// En Render cada petición llega a través de UN proxy, que pone la IP real del
-// visitante en X-Forwarded-For. Sin esto, req.ip sería la del proxy y el
-// límite de mensajes del chat (por IP) lo compartirían todos los clientes.
-// "1" = confiar solo en ese salto, para que nadie pueda falsificar su IP
-// mandando su propio X-Forwarded-For.
-app.set('trust proxy', 1)
+// Cada petición pasa por varios proxies y cada uno agrega una IP a
+// X-Forwarded-For. Medido en los logs de Render:
+//   X-Forwarded-For: <visitante>, <Cloudflare 172.71.x>, <Render 10.x>
+// "3" = confiar solo en esos saltos, para que req.ip sea la del visitante.
+// Ni más ni menos: con un número mayor, cualquiera podría falsificar su IP
+// mandando su propio X-Forwarded-For; con uno menor, req.ip sería un proxy
+// y el límite de mensajes del chat (por IP) lo compartirían varios clientes.
+app.set('trust proxy', 3)
 app.use(cors())
 
 // OJO con el orden: esta ruta va ANTES del express.json() general, porque

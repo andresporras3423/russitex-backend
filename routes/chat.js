@@ -4,7 +4,7 @@ const { obtenerInfoTienda, formatearParaPrompt } = require('../services/tienda')
 const { textoPagina, textoCarrito, textoCliente } = require('../services/contextoChat')
 const { tokenDe, usuarioDesdeToken } = require('../middleware/verificarAuth')
 const { GUIA_WEB } = require('../services/guiaWeb')
-const { HERRAMIENTA_CARRITO, procesarPropuesta } = require('../services/carritoChat')
+const { HERRAMIENTA_CARRITO, procesarPropuesta, HERRAMIENTA_CAMBIO, procesarCambio } = require('../services/carritoChat')
 
 
 /////////////////////////////
@@ -101,6 +101,16 @@ Si alguien pregunta algo fuera de estos temas (política, recetas, otros negocio
 - Nunca digas "agregué", "he agregado" ni "ya está en tu carrito": tú no agregas nada. Di "te dejé una tarjeta;
   toca Agregar al carrito si estás de acuerdo". Queda en el carrito solo cuando el cliente toca el botón.
 - El precio y el total de la tarjeta los calcula la tienda; no los cambies ni ofrezcas descuentos.
+
+## CAMBIAR O QUITAR DEL CARRITO
+- Tienes la herramienta proponer_cambio_en_carrito: muestra una tarjeta con un botón "Aplicar cambio"
+  (o "Quitar del carrito" si la cantidad nueva es 0).
+- Úsala cuando el cliente pida cambiar la cantidad de algo que YA está en su carrito ("déjalo en 2 metros",
+  "baja la bayetilla a 3") o quitarlo ("quita el forro"). Usa el ID y la opción tal como aparecen en el carrito
+  del CONTEXTO ACTUAL, y en cantidadNueva la cantidad TOTAL que debe quedar.
+- Si pide sumar ("agrega 3 metros más"), usa proponer_agregar_al_carrito: se suma a lo que ya tiene.
+- Si no está claro qué línea quiere cambiar (p. ej. el producto está en dos colores), pregúntalo primero.
+- Nunca digas "cambié", "quité" ni "ya quedó": di que le dejaste una tarjeta y que toque el botón si está de acuerdo.
 
 ## CUÁNDO DERIVAR A UN HUMANO
 Si la pregunta es muy específica o el cliente necesita atención personalizada, invita a contactar por
@@ -218,7 +228,7 @@ async function construirPrompt(contexto = null, token = null) {
 // alguien intentando darle instrucciones al modelo en nuestro nombre.
 // Frases con las que el bot dice que mostró una tarjeta (ver el control
 // "PROMETE_TARJETA" en el endpoint).
-const PROMETE_TARJETA = /te dej[ée] (una|la|las|dos|\d+) tarjeta|toca\s*["«]?\s*agregar al carrito/i
+const PROMETE_TARJETA = /te dej[ée] (una|la|las|dos|\d+) tarjeta|toca\s*["«]?\s*(agregar al carrito|aplicar cambio|quitar del carrito)/i
 
 const MAX_MENSAJES = 20
 const MAX_CARACTERES = 2000
@@ -249,8 +259,6 @@ function checkLimit(ip) {
 }
 
 router.post('/', async (req, res) => {
-  // TEMPORAL (diagnóstico de trust proxy): ver cuántos proxies hay delante. Quitar después.
-  console.log('[diag-ip] x-forwarded-for:', req.headers['x-forwarded-for'], '| cf-connecting-ip:', req.headers['cf-connecting-ip'], '| req.ip:', req.ip)
   const messages = limpiarMensajes(req.body?.messages)
   if (messages.length === 0 || messages.at(-1).role !== 'user') {
     return res.status(400).json({ error: 'Escribe tu pregunta para que Rusti te ayude.' })
@@ -289,7 +297,7 @@ router.post('/', async (req, res) => {
       model: 'gpt-4o-mini',
       max_tokens: 1000,
       messages: conversacion,
-      tools: [HERRAMIENTA_CARRITO],
+      tools: [HERRAMIENTA_CARRITO, HERRAMIENTA_CAMBIO],
       tool_choice: toolChoice,
       // Una sola llamada por turno (con todos los productos en 'lineas'):
       // con varias en paralelo el modelo tendía a re-proponer cosas viejas.
@@ -307,10 +315,14 @@ router.post('/', async (req, res) => {
       conversacion.push(msg)
       for (const llamada of msg.tool_calls) {
         let resultado = `Herramienta desconocida: ${llamada.function?.name}`
-        if (llamada.function?.name === HERRAMIENTA_CARRITO.function.name) {
-          const r = procesarPropuesta(llamada.function.arguments, catalogo)
+        const nombre = llamada.function?.name
+        if (nombre === HERRAMIENTA_CARRITO.function.name || nombre === HERRAMIENTA_CAMBIO.function.name) {
+          // Cambiar se valida contra el carrito que mandó el navegador.
+          const r = nombre === HERRAMIENTA_CAMBIO.function.name
+            ? procesarCambio(llamada.function.arguments, catalogo, req.body?.contexto?.carrito)
+            : procesarPropuesta(llamada.function.arguments, catalogo)
           // Sin datos del cliente: solo ids, nombres y cantidades que pidió el modelo.
-          console.log(`[chat] ${etiqueta}, herramienta: ${String(llamada.function.arguments).slice(0, 300)} → ${r.propuestas.length} tarjeta(s)`)
+          console.log(`[chat] ${etiqueta}, ${nombre}: ${String(llamada.function.arguments).slice(0, 300)} → ${r.propuestas.length} tarjeta(s)`)
           propuestas = propuestas.concat(r.propuestas)
           resultado = r.resultado
         }
@@ -331,7 +343,8 @@ router.post('/', async (req, res) => {
     // ("te dejé una tarjeta...") y el cliente no vería ningún botón. En ese
     // caso se repite la consulta obligándolo a usarla (y se valida igual).
     if (rondas === 0 && PROMETE_TARJETA.test(mensaje.content || '')) {
-      const forzado = (await pedir({ type: 'function', function: { name: HERRAMIENTA_CARRITO.function.name } })).choices[0].message
+      // 'required' = tiene que usar ALGUNA herramienta (agregar o cambiar).
+      const forzado = (await pedir('required')).choices[0].message
       if (forzado.tool_calls?.length) {
         atender(forzado, 'Forzada')
         mensaje = (await pedir('none')).choices[0].message
@@ -339,7 +352,7 @@ router.post('/', async (req, res) => {
     }
 
     const reply = mensaje.content ||
-      (propuestas.length ? 'Te dejo la propuesta: toca "Agregar al carrito" si estás de acuerdo.' : 'Lo siento, no pude responder. ¿Me lo preguntas de otra forma?')
+      (propuestas.length ? 'Te dejo la propuesta en la tarjeta: toca el botón si estás de acuerdo.' :'Lo siento, no pude responder. ¿Me lo preguntas de otra forma?')
     // Se guarda sin await para no demorar la respuesta.
     guardar('chats', {
       ip,
@@ -350,7 +363,8 @@ router.post('/', async (req, res) => {
 
     // propuestas: tarjetas con botón "Agregar al carrito" (ver services/carritoChat.js).
     // Si el mismo producto/color se propuso en las dos rondas, queda la última.
-    const unicas = [...new Map(propuestas.map((p) => [`${p.producto.id}|${p.variante?.id ?? ''}`, p])).values()]
+    // tipo: 'agregar' o 'cambiar' (cambiar cantidad / quitar).
+    const unicas = [...new Map(propuestas.map((p) => [`${p.tipo}|${p.producto.id}|${p.variante?.id ?? ''}`, p])).values()]
     res.json({ content: [{ text: reply }], propuestas: unicas.slice(0, 5) })
   } catch (e) {
     console.error('[chat] Error respondiendo:', e.message)

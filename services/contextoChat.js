@@ -99,7 +99,8 @@ function textoCarrito(carrito, catalogo) {
     const subtotal = p.precio * cantidad
     total += subtotal
     const agotado = p.disponible === false ? ' [AGOTADO]' : ''
-    lineas.push(`  - ${cantidad} × ${p.nombre}${variante}${agotado}: ${money(subtotal)}`)
+    // El ID es para la herramienta proponer_cambio_en_carrito.
+    lineas.push(`  - ${cantidad} × ${p.nombre}${variante}${agotado} [ID ${p.id}${p.unidad ? `, se vende${conUnidad(p)}` : ''}]: ${money(subtotal)}`)
   }
 
   if (lineas.length === 0) return 'El carrito está vacío.'
@@ -121,7 +122,8 @@ const EN_CURSO = new Set(['pago_aprobado', 'en_preparacion', 'enviado'])
 function resumenPedido(p) {
   const estado = estadoParaCliente(p)
   const productos = (p.carrito || [])
-    .map((l) => `${l.cantidad} × ${l.nombre}${l.variante ? ` (${l.variante})` : ''}`)
+    // Con la unidad ("se vende por metro"): sin ella el modelo dice "10 unidades de Bayetilla".
+    .map((l) => `${l.cantidad} × ${l.nombre}${l.variante ? ` (${l.variante})` : ''}${l.unidad ? ` [se vende${conUnidad(l)}]` : ''}`)
     .join(', ')
   const envio = estado.envio && estado.envio !== estado.texto ? ` — ${estado.envio}` : ''
   return { texto: `  - ${fecha(p.creadoEn)}: ${productos || 'sin detalle'}. Estado: ${estado.texto}${envio}.`, clave: estado.clave }
