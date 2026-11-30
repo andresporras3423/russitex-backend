@@ -249,6 +249,8 @@ function checkLimit(ip) {
 }
 
 router.post('/', async (req, res) => {
+  // TEMPORAL (diagnóstico de trust proxy): ver cuántos proxies hay delante. Quitar después.
+  console.log('[diag-ip] x-forwarded-for:', req.headers['x-forwarded-for'], '| cf-connecting-ip:', req.headers['cf-connecting-ip'], '| req.ip:', req.ip)
   const messages = limpiarMensajes(req.body?.messages)
   if (messages.length === 0 || messages.at(-1).role !== 'user') {
     return res.status(400).json({ error: 'Escribe tu pregunta para que Rusti te ayude.' })
