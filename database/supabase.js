@@ -4,8 +4,15 @@ const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_KEY
 )
-function guardar(table, data){
-  supabase.from(table).insert(data).then(() => {}).catch(console.error)
+// Inserta sin esperar (para no demorar la respuesta). Usa la clave de
+// servicio, como los pedidos: la tabla chats tiene RLS y en producción los
+// inserts con la clave pública fallaban sin que nadie se enterara.
+// Supabase NO lanza excepciones: devuelve { error }, así que hay que mirarlo.
+function guardar(table, data, mensaje = `No se pudo guardar en ${table}`) {
+  const { supabaseAdmin } = require('./supabaseAdmin')
+  supabaseAdmin().from(table).insert(data)
+    .then(({ error }) => { if (error) console.error(`[supabase] ${mensaje}:`, error.message) })
+    .catch((e) => console.error(`[supabase] ${mensaje}:`, e.message))
 }
 
 async function upsert(table, data, error_message="un error ocurrió durante el upsert") {

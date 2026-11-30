@@ -5,6 +5,12 @@ const OpenAI = require('openai')
 
 dotenv.config()
 const app = express()
+// En Render cada petición llega a través de UN proxy, que pone la IP real del
+// visitante en X-Forwarded-For. Sin esto, req.ip sería la del proxy y el
+// límite de mensajes del chat (por IP) lo compartirían todos los clientes.
+// "1" = confiar solo en ese salto, para que nadie pueda falsificar su IP
+// mandando su propio X-Forwarded-For.
+app.set('trust proxy', 1)
 app.use(cors())
 
 // OJO con el orden: esta ruta va ANTES del express.json() general, porque
