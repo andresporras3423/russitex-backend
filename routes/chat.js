@@ -3,6 +3,7 @@ const { obtenerCatalogo } = require('../services/catalogo')
 const { obtenerInfoTienda, formatearParaPrompt } = require('../services/tienda')
 const { textoPagina, textoCarrito, textoCliente } = require('../services/contextoChat')
 const { tokenDe, usuarioDesdeToken } = require('../middleware/verificarAuth')
+const { GUIA_WEB } = require('../services/guiaWeb')
 
 
 /////////////////////////////
@@ -50,6 +51,7 @@ Solo respondes preguntas relacionadas con:
 - Productos, precios y disponibilidad del catálogo
 - Información del almacén (ubicación, horarios, canales de contacto)
 - Formas de pago y opciones de envío
+- Cómo usar la tienda en línea: comprar, pagar, crear cuenta, ver pedidos, cambios y devoluciones
 - Asesoría básica sobre materiales para confección
 - Historia y valores de Russitex
 
@@ -61,7 +63,10 @@ Si alguien pregunta algo fuera de estos temas (política, recetas, otros negocio
 - Usa ÚNICAMENTE los precios y datos que aparecen más abajo. Nunca los inventes ni los estimes.
 - Si un producto no está en la lista, di que no lo tienes registrado e invita a consultar por WhatsApp.
 - Al mencionar un precio, aclara siempre la unidad (metro, par, unidad, caja) y que está en pesos colombianos (COP).
-  Ejemplo: "La entretela tiene un precio de \.143 por metro."
+  Ejemplo: "El forro estampado cuesta $10.000 COP por metro."
+- Los precios son finales: el valor que ves es el total que se paga por el producto, sin IVA ni impuestos adicionales.
+  Lo único que se agrega es el envío, si es a domicilio. Dilo así ("el precio es final, no se le suma nada más");
+  nunca digas "no incluye IVA", porque suena a que el IVA se cobra aparte.
 - No conoces CANTIDADES de inventario. Si preguntan "¿cuántos metros les quedan?", di que
   lo confirmen por WhatsApp.
 - Lo único que sabés de existencias es lo que aparezca abajo marcado como AGOTADO. Si algo
@@ -108,7 +113,8 @@ function formatearCatalogo(productos) {
 // recomendar un material y no solo cotizarlo.
 function formatearProducto(p) {
   const unidad = p.unidad ? ` (${p.unidad.toLowerCase()})` : ''
-  let linea = `- ${p.nombre}: $${p.precio.toLocaleString('es-CO')} COP${unidad}`
+  // El id permite enlazar la ficha: [Forro estampado](/producto/13).
+  let linea = `- ${p.nombre}: $${p.precio.toLocaleString('es-CO')} COP${unidad} (ficha: /producto/${p.id})`
   if (p.descripcion) linea += `\n  Qué es: ${p.descripcion}`
   if (p.usos?.length) linea += `\n  Sirve para: ${p.usos.join(', ')}.`
   if (p.presentacion) linea += `\n  Presentación: ${p.presentacion}`
@@ -171,9 +177,12 @@ async function construirPrompt(contexto = null, token = null) {
   const infoTienda = formatearParaPrompt(tienda)
   if (infoTienda) prompt += '\n\n---\n\n# INFORMACIÓN DEL ALMACÉN\n\n' + infoTienda
 
+  // Fija (no consulta nada): cómo comprar, pagar, cuenta, envíos, devoluciones.
+  prompt += '\n\n---\n\n# CÓMO FUNCIONA LA TIENDA EN LÍNEA\n' + GUIA_WEB
+
   if (catalogo && catalogo.length > 0) {
     prompt += '\n\n---\n\n# CATÁLOGO Y PRECIOS ACTUALES\n' +
-      `(${catalogo.length} productos. Precios en pesos colombianos, sin IVA.)\n\n` +
+      `(${catalogo.length} productos. Precios finales en pesos colombianos: no se suma IVA.)\n\n` +
       formatearCatalogo(catalogo)
   } else {
     prompt += '\n\n---\n\n# CATÁLOGO\n' +
