@@ -5,6 +5,7 @@ const { textoPagina, textoCarrito, textoCliente } = require('../services/context
 const { tokenDe, usuarioDesdeToken } = require('../middleware/verificarAuth')
 const { GUIA_WEB } = require('../services/guiaWeb')
 const { HERRAMIENTA_CARRITO, procesarPropuesta, HERRAMIENTA_CAMBIO, procesarCambio } = require('../services/carritoChat')
+const { HERRAMIENTA_NAVEGAR, procesarNavegacion } = require('../services/navegacionChat')
 
 
 /////////////////////////////
@@ -111,6 +112,13 @@ Si alguien pregunta algo fuera de estos temas (política, recetas, otros negocio
 - Si pide sumar ("agrega 3 metros más"), usa proponer_agregar_al_carrito: se suma a lo que ya tiene.
 - Si no está claro qué línea quiere cambiar (p. ej. el producto está en dos colores), pregúntalo primero.
 - Nunca digas "cambié", "quité" ni "ya quedó": di que le dejaste una tarjeta y que toque el botón si está de acuerdo.
+
+## LLEVAR A UNA PÁGINA
+- Tienes la herramienta ir_a_pagina: lleva al cliente a una página de la tienda (las de la sección ENLACES).
+- Úsala solo cuando el cliente pida que lo lleves o abras una página ("vamos a pagar", "abre los botones",
+  "llévame a mis pedidos"). Si solo pregunta dónde está algo, responde con un enlace y no lo muevas de página.
+- Para una categoría usa /catalogo?cat=<clave>; para un producto, su ficha /producto/<ID>.
+- No hay otras páginas: si pide una que no está en la lista, dile amablemente que no puedes llevarlo ahí.
 
 ## CUÁNDO DERIVAR A UN HUMANO
 Si la pregunta es muy específica o el cliente necesita atención personalizada, invita a contactar por
@@ -297,7 +305,7 @@ router.post('/', async (req, res) => {
       model: 'gpt-4o-mini',
       max_tokens: 1000,
       messages: conversacion,
-      tools: [HERRAMIENTA_CARRITO, HERRAMIENTA_CAMBIO],
+      tools: [HERRAMIENTA_CARRITO, HERRAMIENTA_CAMBIO, HERRAMIENTA_NAVEGAR],
       tool_choice: toolChoice,
       // Una sola llamada por turno (con todos los productos en 'lineas'):
       // con varias en paralelo el modelo tendía a re-proponer cosas viejas.
@@ -307,6 +315,7 @@ router.post('/', async (req, res) => {
     // 1.ª llamada: el modelo responde con texto, o pide usar la herramienta.
     let mensaje = (await pedir()).choices[0].message
     let propuestas = []
+    let navegar = null   // ruta a la que el frontend lleva al cliente (ir_a_pagina)
 
     // El modelo PIDIÓ proponer productos: acá se valida contra el catálogo.
     // A cada pedido se le contesta con un mensaje role 'tool' (qué se mostró
@@ -316,7 +325,12 @@ router.post('/', async (req, res) => {
       for (const llamada of msg.tool_calls) {
         let resultado = `Herramienta desconocida: ${llamada.function?.name}`
         const nombre = llamada.function?.name
-        if (nombre === HERRAMIENTA_CARRITO.function.name || nombre === HERRAMIENTA_CAMBIO.function.name) {
+        if (nombre === HERRAMIENTA_NAVEGAR.function.name) {
+          const r = procesarNavegacion(llamada.function.arguments, catalogo)
+          console.log(`[chat] ${etiqueta}, ${nombre}: ${String(llamada.function.arguments).slice(0, 120)} → ${r.ruta || 'rechazada'}`)
+          if (r.ruta) navegar = r.ruta
+          resultado = r.resultado
+        } else if (nombre === HERRAMIENTA_CARRITO.function.name || nombre === HERRAMIENTA_CAMBIO.function.name) {
           // Cambiar se valida contra el carrito que mandó el navegador.
           const r = nombre === HERRAMIENTA_CAMBIO.function.name
             ? procesarCambio(llamada.function.arguments, catalogo, req.body?.contexto?.carrito)
@@ -365,7 +379,7 @@ router.post('/', async (req, res) => {
     // Si el mismo producto/color se propuso en las dos rondas, queda la última.
     // tipo: 'agregar' o 'cambiar' (cambiar cantidad / quitar).
     const unicas = [...new Map(propuestas.map((p) => [`${p.tipo}|${p.producto.id}|${p.variante?.id ?? ''}`, p])).values()]
-    res.json({ content: [{ text: reply }], propuestas: unicas.slice(0, 5) })
+    res.json({ content: [{ text: reply }], propuestas: unicas.slice(0, 5), navegar })
   } catch (e) {
     console.error('[chat] Error respondiendo:', e.message)
     res.status(502).json({
